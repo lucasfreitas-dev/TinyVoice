@@ -144,6 +144,10 @@ func (s *Service) RecordWebhookEvent(ctx context.Context, provider, externalID s
 	return s.repo.RecordWebhookEvent(ctx, provider, externalID)
 }
 
+func (s *Service) DeleteWebhookEvent(ctx context.Context, externalID string) error {
+	return s.repo.DeleteWebhookEvent(ctx, externalID)
+}
+
 func (s *Service) GetConversation(ctx context.Context, convID string) (*conversation.Conversation, error) {
 	return s.convRepo.GetByID(ctx, convID)
 }

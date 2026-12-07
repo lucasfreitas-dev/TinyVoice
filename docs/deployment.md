@@ -211,6 +211,9 @@ docker compose --env-file ../.env exec tinyvoice-api \
 docker compose --env-file ../.env exec tinyvoice-api \
   tinyvoice conversation create --name "Family" --channel whatsapp --recipient "5511000000001"
 
+# Or official WhatsApp Cloud API (see whatsapp-cloud.md):
+# tinyvoice conversation create --name "Family" --channel whatsapp_cloud --recipient "5511999999999"
+
 # Or Telegram (recipient is the parent's chat id):
 # tinyvoice conversation create --name "Family" --channel telegram --recipient "123456789"
 
@@ -259,6 +262,22 @@ docker compose --env-file ../.env logs -f tinyvoice-api | grep -E "message_recei
 2. Set `TELEGRAM_WEBHOOK_SECRET` to a random hex string.
 3. `TINYVOICE_PUBLIC_URL` must be HTTPS so Telegram can reach `/api/v1/webhooks/telegram`. The API registers the webhook on startup.
 4. Ask the parent to send `/start` (or any message) to the bot, then look up their chat id (`@userinfobot` or API logs) and create a conversation with `--channel telegram --recipient <chat_id>`.
+
+### WhatsApp Cloud API (official Meta)
+
+Leave Evolution in place for existing `whatsapp` conversations. Official WhatsApp is a separate channel, `whatsapp_cloud`. The full click-path in Meta Business Suite and the developer console is in [whatsapp-cloud.md](whatsapp-cloud.md).
+
+Minimum env once Meta has issued the credentials:
+
+```bash
+WHATSAPP_CLOUD_ACCESS_TOKEN=<system-user token>
+WHATSAPP_CLOUD_PHONE_NUMBER_ID=<phone number id>
+WHATSAPP_CLOUD_APP_SECRET=<app secret>
+WHATSAPP_CLOUD_VERIFY_TOKEN=<openssl rand -hex 32>
+WHATSAPP_CLOUD_API_VERSION=v22.0
+```
+
+`TINYVOICE_PUBLIC_URL` must be HTTPS. In the Meta app, set the callback URL to `https://<your-domain>/api/v1/webhooks/whatsapp` and subscribe to the `messages` field.
 
 ---
 

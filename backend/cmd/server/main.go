@@ -20,6 +20,7 @@ import (
 	"tinyvoice/backend/internal/messaging"
 	"tinyvoice/backend/internal/messaging/evolution"
 	"tinyvoice/backend/internal/messaging/telegram"
+	"tinyvoice/backend/internal/messaging/whatsappcloud"
 	"tinyvoice/backend/internal/storage"
 	"tinyvoice/backend/internal/worker"
 )
@@ -78,21 +79,37 @@ func main() {
 		telegramClient = telegram.NewClient(cfg.TelegramBotToken)
 	}
 
-	router := api.NewRouter(api.Deps{
-		Devices:               deviceSvc,
-		DeviceRepo:            deviceRepo,
-		Messages:              msgSvc,
-		Storage:               store,
-		EvolutionClient:       evolutionClient,
-		TelegramClient:        telegramClient,
-		Logger:                logger,
-		WebhookSecret:         cfg.EvolutionWebhookSecret,
-		TelegramWebhookSecret: cfg.TelegramWebhookSecret,
-	})
+	var whatsAppCloudClient *whatsappcloud.Client
+	if cfg.WhatsAppCloudToken != "" && cfg.WhatsAppCloudPhoneNumberID != "" {
+		whatsAppCloudClient = whatsappcloud.NewClient(cfg.WhatsAppCloudToken, cfg.WhatsAppCloudPhoneNumberID, cfg.WhatsAppCloudAPIVersion)
+	}
+
+	deps := api.Deps{
+		Devices:                    deviceSvc,
+		DeviceRepo:                 deviceRepo,
+		Messages:                   msgSvc,
+		Storage:                    store,
+		EvolutionClient:            evolutionClient,
+		TelegramClient:             telegramClient,
+		Logger:                     logger,
+		WebhookSecret:              cfg.EvolutionWebhookSecret,
+		TelegramWebhookSecret:      cfg.TelegramWebhookSecret,
+		WhatsAppCloudAppSecret:     cfg.WhatsAppCloudAppSecret,
+		WhatsAppCloudVerifyToken:   cfg.WhatsAppCloudVerifyToken,
+		WhatsAppCloudPhoneNumberID: cfg.WhatsAppCloudPhoneNumberID,
+	}
+	if whatsAppCloudClient != nil {
+		deps.WhatsAppCloudClient = whatsAppCloudClient
+	}
+	router := api.NewRouter(deps)
 
 	providers := map[string]messaging.MessagingProvider{}
 	if cfg.EvolutionAPIKey != "" {
 		providers[conversation.ChannelWhatsApp] = evolution.NewProvider(cfg.EvolutionBaseURL, cfg.EvolutionAPIKey, cfg.EvolutionInstance)
+	}
+	if whatsAppCloudClient != nil {
+		providers[conversation.ChannelWhatsAppCloud] = whatsappcloud.NewProviderWithClient(whatsAppCloudClient)
+		logger.Info("whatsapp_cloud_enabled", slog.String("phone_number_id", cfg.WhatsAppCloudPhoneNumberID))
 	}
 	if telegramClient != nil {
 		providers[conversation.ChannelTelegram] = telegram.NewProviderWithClient(telegramClient)

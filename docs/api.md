@@ -97,6 +97,23 @@ Configure Evolution instance webhook for `MESSAGES_UPSERT` pointing to this URL.
 
 Only inbound audio messages are processed. Duplicate events are ignored via idempotency table.
 
+## WhatsApp Cloud API Webhook
+
+```
+GET /api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=<WHATSAPP_CLOUD_VERIFY_TOKEN>&hub.challenge=<challenge>
+```
+
+Returns the challenge as plain text when the verify token matches. Meta calls this once when you save the callback URL.
+
+```
+POST /api/v1/webhooks/whatsapp
+X-Hub-Signature-256: sha256=<hmac of the raw body using WHATSAPP_CLOUD_APP_SECRET>
+```
+
+Processes inbound `audio` messages (voice notes and audio files) for `whatsapp_cloud` conversations. The recipient is the sender phone number, digits only, with country code. Status callbacks and other message types are acknowledged and ignored.
+
+If a media download fails, the event is not kept, so Meta can retry. See [whatsapp-cloud.md](whatsapp-cloud.md) for the Meta setup.
+
 ## Telegram Webhook
 
 ```

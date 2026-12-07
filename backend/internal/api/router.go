@@ -14,15 +14,19 @@ import (
 )
 
 type Deps struct {
-	Devices               *device.Service
-	DeviceRepo            *device.Repository
-	Messages              *message.Service
-	Storage               storage.Provider
-	EvolutionClient       evolutionMediaClient
-	TelegramClient        telegramMediaClient
-	Logger                *slog.Logger
-	WebhookSecret         string
-	TelegramWebhookSecret string
+	Devices                    *device.Service
+	DeviceRepo                 *device.Repository
+	Messages                   *message.Service
+	Storage                    storage.Provider
+	EvolutionClient            evolutionMediaClient
+	TelegramClient             telegramMediaClient
+	WhatsAppCloudClient        whatsAppCloudMediaClient
+	Logger                     *slog.Logger
+	WebhookSecret              string
+	TelegramWebhookSecret      string
+	WhatsAppCloudAppSecret     string
+	WhatsAppCloudVerifyToken   string
+	WhatsAppCloudPhoneNumberID string
 }
 
 func NewRouter(deps Deps) http.Handler {
@@ -43,12 +47,18 @@ func NewRouter(deps Deps) http.Handler {
 		deps.TelegramClient,
 		deps.WebhookSecret,
 		deps.TelegramWebhookSecret,
+		deps.WhatsAppCloudClient,
+		deps.WhatsAppCloudAppSecret,
+		deps.WhatsAppCloudVerifyToken,
+		deps.WhatsAppCloudPhoneNumberID,
 		deps.Logger,
 	)
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Post("/webhooks/evolution", webhookH.Evolution)
 		r.Post("/webhooks/telegram", webhookH.Telegram)
+		r.Get("/webhooks/whatsapp", webhookH.WhatsAppCloudVerify)
+		r.Post("/webhooks/whatsapp", webhookH.WhatsAppCloud)
 
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.DeviceAuth(deps.Devices))

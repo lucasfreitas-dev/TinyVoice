@@ -12,6 +12,13 @@ func TestCreateRejectsEmptyRecipient(t *testing.T) {
 	}
 }
 
+func TestCreateCloudRejectsNumberWithoutDigits(t *testing.T) {
+	svc := NewService(nil)
+	if _, err := svc.Create(context.Background(), "Family", ChannelWhatsAppCloud, "+"); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
 func TestCreateRejectsUnknownChannel(t *testing.T) {
 	svc := NewService(nil)
 	if _, err := svc.Create(context.Background(), "Family", "signal", "123"); err == nil {

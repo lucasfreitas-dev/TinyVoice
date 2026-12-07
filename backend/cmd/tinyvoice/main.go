@@ -175,8 +175,8 @@ func conversationCreateCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "Conversation name")
-	cmd.Flags().StringVar(&channel, "channel", conversation.ChannelWhatsApp, "Messaging channel: whatsapp or telegram")
-	cmd.Flags().StringVar(&recipient, "recipient", "", "WhatsApp number (e.g. 5511000000001) or Telegram chat id")
+	cmd.Flags().StringVar(&channel, "channel", conversation.ChannelWhatsApp, "Messaging channel: whatsapp, whatsapp_cloud, or telegram")
+	cmd.Flags().StringVar(&recipient, "recipient", "", "Phone number with country code, or Telegram chat id")
 	return cmd
 }
 

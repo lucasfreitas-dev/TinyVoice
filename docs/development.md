@@ -31,6 +31,7 @@ export DATABASE_URL=postgres://...
 go run ./cmd/tinyvoice device create --name "Test Device"
 go run ./cmd/tinyvoice device list
 go run ./cmd/tinyvoice conversation create --name "Test" --channel whatsapp --recipient "5511000000001"
+go run ./cmd/tinyvoice conversation create --name "Test Cloud" --channel whatsapp_cloud --recipient "5511999999999"
 go run ./cmd/tinyvoice conversation create --name "Test TG" --channel telegram --recipient "123456789"
 go run ./cmd/tinyvoice device bind --device <uuid> --conversation <uuid>
 ```

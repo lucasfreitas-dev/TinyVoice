@@ -221,3 +221,11 @@ func (r *Repository) RecordWebhookEvent(ctx context.Context, provider, externalI
 	}
 	return true, nil
 }
+
+func (r *Repository) DeleteWebhookEvent(ctx context.Context, externalID string) error {
+	_, err := r.pool.Exec(ctx, `DELETE FROM webhook_events WHERE external_id = $1`, externalID)
+	if err != nil {
+		return fmt.Errorf("delete webhook event: %w", err)
+	}
+	return nil
+}
