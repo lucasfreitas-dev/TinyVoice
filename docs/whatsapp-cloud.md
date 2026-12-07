@@ -117,7 +117,7 @@ Meta will not deliver inbound messages from numbers that are not allowed, and a 
 2. From the parent's phone, send a voice note to the business number. Within a few seconds the device LED should turn green.
 3. Hold the device button, record, release. The parent should receive a voice note.
 
-If the parent sends text, photos, or status updates, the API answers `200` and ignores them. Only `audio` messages are stored.
+If the parent sends text, a button tap, or a photo, the API answers `200` and does not store that message on the device. A text message or a button tap does open the 24-hour window, and any voice note that was waiting is sent. Only `audio` messages are stored for the device. Status callbacks are ignored.
 
 Watch the API log:
 
@@ -127,15 +127,49 @@ docker compose --env-file ../.env logs -f tinyvoice-api | grep -E "whatsapp_clou
 
 `webhook_no_device` means the sender's number does not match a `whatsapp_cloud` conversation. The log line includes `recipient`. Create the conversation with that exact number and ask the parent to send the voice note again.
 
-## 24-hour window
+## 24-hour window and the notice template
 
-This is the main difference from Evolution.
+Cloud API lets a business send a voice note only within **24 hours after the parent last messaged or called the business number**. Outside that window Meta rejects the audio with error `131047`. A template cannot carry the recording itself. Template headers are text, image, video, or document.
 
-Cloud API lets a business send a free-form message, including audio, only within **24 hours after the parent last messaged the business number**. Outside that window Meta rejects the send with error code `131047`. The worker logs `outside the 24-hour customer service window` and retries, then marks the message `FAILED`.
+When `WHATSAPP_CLOUD_TEMPLATE_NAME` is set, TinyVoice does this instead of failing the recording:
 
-Templates cannot carry an arbitrary recording, so TinyVoice does not send a template as a fallback. The parent needs to message the business number (a voice note, or any message) before the child can send one, and again at least every 24 hours the child might reply.
+1. The worker tries to send the voice note.
+2. If Meta returns `131047`, TinyVoice sends the approved template once to that parent.
+3. The recording stays in status `AWAITING_REPLY`, together with any other voice notes already queued for that conversation. The worker does not send a second template while one is already waiting.
+4. When the parent taps the button, or sends any message (text, audio, photo), Meta opens a new 24-hour window. The webhook releases the waiting recordings and the worker sends them as voice notes.
 
-Inbound audio from the parent to the device does not have this limit.
+Inbound audio from the parent to the device does not have this limit. If the template name is empty, behavior stays as a retry and then `FAILED`.
+
+The template is a Meta charge on delivery. For a Brazilian number that is about R$ 0.035 when Meta keeps it as utility, or about R$ 0.322 if Meta reclassifies it as marketing. The voice note that follows is a service message: the first 1,000 service messages per business number each month are free, then the same utility rate. See [Meta's pricing page](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing). Rates change on the first day of a quarter.
+
+### Create the template in Meta
+
+Do this in WhatsApp Manager before setting the env var. The name and language code must match the env vars character for character.
+
+1. Open [WhatsApp Manager](https://business.facebook.com/wa/manage/message-templates/) → **Message templates** → **Create template**.
+2. Category: **Utility**. Meta reviews this and may move it to Marketing if the text looks like a promotion or a generic re-engagement. Keep the text as a notice that a recording the parent already expects is waiting.
+3. Name: `tinyvoice_new_message`
+4. Language: **Portuguese (BR)**. The API language code is `pt_BR`.
+5. Header: none. Do not add an image, video, document, or variables. The send payload is only the name and the language, so a variable in the body would make the send fail.
+6. Body, paste exactly:
+
+```
+Tem um recado de voz novo. Toque em Ouvir para receber o áudio aqui.
+```
+
+7. Buttons: **Quick reply**, one button, label `Ouvir`. No URL button and no phone button.
+8. Submit and wait until the status is **Approved**. Pending or rejected templates cannot be sent. If Meta rejects it, shorten the text or remove anything that sounds promotional, then submit again. If they approve it as Marketing, it still works; the price is the marketing rate.
+
+Then in `.env`:
+
+```bash
+WHATSAPP_CLOUD_TEMPLATE_NAME=tinyvoice_new_message
+WHATSAPP_CLOUD_TEMPLATE_LANG=pt_BR
+```
+
+Restart `tinyvoice-api`. The startup log `whatsapp_cloud_enabled` includes the template name. Leave `WHATSAPP_CLOUD_TEMPLATE_NAME` empty until the template is approved. A name that Meta does not know makes the voice note retry and then fail.
+
+To confirm: leave the window closed (or use a parent who has not messaged in 24 hours), record on the device, and check that the parent receives the template and not an error in the logs. Tap **Ouvir**. The voice note should arrive without another template. A second recording while the first is still waiting does not send a second template; one tap releases both.
 
 ## Production checklist
 
@@ -156,6 +190,8 @@ Inbound audio from the parent to the device does not have this limit.
 | `WHATSAPP_CLOUD_APP_SECRET` | yes in production | HMAC check of `X-Hub-Signature-256` |
 | `WHATSAPP_CLOUD_VERIFY_TOKEN` | yes | Answer Meta's webhook setup GET |
 | `WHATSAPP_CLOUD_API_VERSION` | no | Graph version, default `v22.0` |
+| `WHATSAPP_CLOUD_TEMPLATE_NAME` | no | Approved template sent when the 24-hour window is closed. Empty disables it |
+| `WHATSAPP_CLOUD_TEMPLATE_LANG` | no | Template language code, default `pt_BR` |
 | `TINYVOICE_PUBLIC_URL` | yes | Public HTTPS origin Meta calls |
 
 The channel is enabled only when both the access token and the phone number id are set. Clearing the token disables Cloud API without affecting Evolution or Telegram.

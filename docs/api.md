@@ -110,9 +110,11 @@ POST /api/v1/webhooks/whatsapp
 X-Hub-Signature-256: sha256=<hmac of the raw body using WHATSAPP_CLOUD_APP_SECRET>
 ```
 
-Processes inbound `audio` messages (voice notes and audio files) for `whatsapp_cloud` conversations. The recipient is the sender phone number, digits only, with country code. Status callbacks and other message types are acknowledged and ignored.
+Processes inbound `audio` messages (voice notes and audio files) for `whatsapp_cloud` conversations. The recipient is the sender phone number, digits only, with country code. Status callbacks are acknowledged and ignored. Any other inbound message from the parent (text, quick-reply button, image) releases voice notes parked in `AWAITING_REPLY` after Meta closed the 24-hour window.
 
-If a media download fails, the event is not kept, so Meta can retry. See [whatsapp-cloud.md](whatsapp-cloud.md) for the Meta setup.
+If `WHATSAPP_CLOUD_TEMPLATE_NAME` is set, a failed send with Meta error `131047` sends that template once and parks the recording until the parent replies. See [whatsapp-cloud.md](whatsapp-cloud.md).
+
+If a media download fails, the event is not kept, so Meta can retry.
 
 ## Telegram Webhook
 

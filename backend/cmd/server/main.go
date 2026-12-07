@@ -108,8 +108,13 @@ func main() {
 		providers[conversation.ChannelWhatsApp] = evolution.NewProvider(cfg.EvolutionBaseURL, cfg.EvolutionAPIKey, cfg.EvolutionInstance)
 	}
 	if whatsAppCloudClient != nil {
-		providers[conversation.ChannelWhatsAppCloud] = whatsappcloud.NewProviderWithClient(whatsAppCloudClient)
-		logger.Info("whatsapp_cloud_enabled", slog.String("phone_number_id", cfg.WhatsAppCloudPhoneNumberID))
+		cloudProvider := whatsappcloud.NewProviderWithClient(whatsAppCloudClient)
+		cloudProvider.SetTemplate(cfg.WhatsAppCloudTemplateName, cfg.WhatsAppCloudTemplateLang)
+		providers[conversation.ChannelWhatsAppCloud] = cloudProvider
+		logger.Info("whatsapp_cloud_enabled",
+			slog.String("phone_number_id", cfg.WhatsAppCloudPhoneNumberID),
+			slog.String("template", cfg.WhatsAppCloudTemplateName),
+		)
 	}
 	if telegramClient != nil {
 		providers[conversation.ChannelTelegram] = telegram.NewProviderWithClient(telegramClient)

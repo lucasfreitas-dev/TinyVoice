@@ -57,6 +57,31 @@ func TestParseInboundAudioIgnoresStatusesAndOtherNumbers(t *testing.T) {
 	}
 }
 
+func TestParseInboundActivityIncludesButtonAndSkipsReaction(t *testing.T) {
+	body := []byte(`{
+		"object": "whatsapp_business_account",
+		"entry": [{
+			"changes": [{
+				"field": "messages",
+				"value": {
+					"metadata": {"phone_number_id": "PHONE"},
+					"messages": [
+						{"from": "5511999999999", "id": "wamid.btn", "type": "button", "button": {"text": "Ouvir", "payload": "Ouvir"}},
+						{"from": "5511999999999", "id": "wamid.react", "type": "reaction", "reaction": {"message_id": "wamid.1", "emoji": "👍"}}
+					]
+				}
+			}]
+		}]
+	}`)
+	got, err := ParseInboundActivity(body, "PHONE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Type != "button" || got[0].MessageID != "wamid.btn" {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestValidSignature(t *testing.T) {
 	body := []byte(`{"object":"whatsapp_business_account"}`)
 	sig := SignBody("app-secret", body)

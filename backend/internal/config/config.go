@@ -27,6 +27,8 @@ type Config struct {
 	WhatsAppCloudAppSecret     string
 	WhatsAppCloudVerifyToken   string
 	WhatsAppCloudAPIVersion    string
+	WhatsAppCloudTemplateName  string
+	WhatsAppCloudTemplateLang  string
 	PublicURL                  string
 	WorkerPollInterval         time.Duration
 	WorkerMaxAttempts          int
@@ -73,6 +75,8 @@ func Load() (*Config, error) {
 		WhatsAppCloudAppSecret:     os.Getenv("WHATSAPP_CLOUD_APP_SECRET"),
 		WhatsAppCloudVerifyToken:   os.Getenv("WHATSAPP_CLOUD_VERIFY_TOKEN"),
 		WhatsAppCloudAPIVersion:    envOr("WHATSAPP_CLOUD_API_VERSION", "v22.0"),
+		WhatsAppCloudTemplateName:  os.Getenv("WHATSAPP_CLOUD_TEMPLATE_NAME"),
+		WhatsAppCloudTemplateLang:  envOr("WHATSAPP_CLOUD_TEMPLATE_LANG", "pt_BR"),
 		PublicURL:                  envOr("TINYVOICE_PUBLIC_URL", "http://localhost:8080"),
 		WorkerPollInterval:         pollInterval,
 		WorkerMaxAttempts:          maxAttempts,

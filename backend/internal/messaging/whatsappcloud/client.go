@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -17,6 +18,14 @@ const (
 	defaultAPIBase    = "https://graph.facebook.com"
 	defaultAPIVersion = "v22.0"
 )
+
+// ErrCustomerWindowClosed is Meta error 131047: a free-form message, including
+// audio, was sent more than 24 hours after the user's last message.
+var ErrCustomerWindowClosed = errors.New("outside the 24-hour customer service window")
+
+func IsCustomerWindowClosed(err error) bool {
+	return errors.Is(err, ErrCustomerWindowClosed)
+}
 
 type Client struct {
 	accessToken   string
@@ -167,6 +176,44 @@ func (c *Client) SendAudioMessage(ctx context.Context, recipient, mediaID string
 	return nil
 }
 
+func (c *Client) SendTemplate(ctx context.Context, recipient, name, language string) error {
+	if language == "" {
+		language = "pt_BR"
+	}
+	payload := map[string]any{
+		"messaging_product": "whatsapp",
+		"recipient_type":    "individual",
+		"to":                recipient,
+		"type":              "template",
+		"template": map[string]any{
+			"name":     name,
+			"language": map[string]string{"code": language},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.phoneURL("/messages"), bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.accessToken)
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("send template request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 300 {
+		return readAPIError("send template", resp)
+	}
+	return nil
+}
+
 func (c *Client) DownloadMedia(ctx context.Context, mediaID string) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.objectURL(mediaID), nil)
 	if err != nil {
@@ -239,7 +286,7 @@ func readAPIError(op string, resp *http.Response) error {
 	var ge graphErrorBody
 	if json.Unmarshal(b, &ge) == nil && ge.Error.Message != "" {
 		if ge.Error.Code == 131047 {
-			return fmt.Errorf("%s: outside the 24-hour customer service window; the parent must message this number before the device can send audio (code=%d fbtrace_id=%s)", op, ge.Error.Code, ge.Error.FBTraceID)
+			return fmt.Errorf("%s: %w (code=%d fbtrace_id=%s)", op, ErrCustomerWindowClosed, ge.Error.Code, ge.Error.FBTraceID)
 		}
 		return fmt.Errorf("%s failed: status=%d code=%d message=%s fbtrace_id=%s", op, resp.StatusCode, ge.Error.Code, ge.Error.Message, ge.Error.FBTraceID)
 	}

@@ -355,6 +355,13 @@ func (h *WebhookHandlers) WhatsAppCloud(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	activity, err := whatsappcloud.ParseInboundActivity(body, h.whatsAppCloudPhoneNumberID)
+	if err != nil {
+		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
+		return
+	}
+	h.releaseAwaitingCloudReplies(r, activity)
+
 	inbound, err := whatsappcloud.ParseInboundAudio(body, h.whatsAppCloudPhoneNumberID)
 	if err != nil {
 		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
@@ -374,6 +381,33 @@ func (h *WebhookHandlers) WhatsAppCloud(w http.ResponseWriter, r *http.Request) 
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}
+
+func (h *WebhookHandlers) releaseAwaitingCloudReplies(r *http.Request, activity []whatsappcloud.InboundActivity) {
+	if h.messages == nil {
+		return
+	}
+	seen := map[string]struct{}{}
+	for _, item := range activity {
+		recipient := conversation.NormalizePhoneRecipient(item.Recipient)
+		if recipient == "" {
+			continue
+		}
+		if _, ok := seen[recipient]; ok {
+			continue
+		}
+		seen[recipient] = struct{}{}
+		n, err := h.messages.ReleaseAwaitingReply(r.Context(), conversation.ChannelWhatsAppCloud, recipient)
+		if err != nil {
+			if h.logger != nil {
+				h.logger.Error("whatsapp_cloud_release_failed", slog.String("recipient", recipient), slog.String("error", err.Error()))
+			}
+			continue
+		}
+		if n > 0 && h.logger != nil {
+			h.logger.Info("whatsapp_cloud_window_opened", slog.String("recipient", recipient), slog.Int64("messages", n))
+		}
+	}
 }
 
 func (h *WebhookHandlers) ingestWhatsAppCloudAudio(r *http.Request, item whatsappcloud.InboundAudio) error {

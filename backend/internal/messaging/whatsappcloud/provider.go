@@ -3,14 +3,22 @@ package whatsappcloud
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"tinyvoice/backend/internal/messaging"
 )
 
+// ErrTemplateNotConfigured means no approved template name was set, so a closed
+// customer-service window cannot be reopened from TinyVoice.
+var ErrTemplateNotConfigured = errors.New("whatsapp cloud template is not configured")
+
 type Provider struct {
-	client *Client
+	client       *Client
+	templateName string
+	templateLang string
 }
 
 func NewProvider(accessToken, phoneNumberID, apiVersion string) *Provider {
@@ -19,6 +27,14 @@ func NewProvider(accessToken, phoneNumberID, apiVersion string) *Provider {
 
 func NewProviderWithClient(client *Client) *Provider {
 	return &Provider{client: client}
+}
+
+func (p *Provider) SetTemplate(name, language string) {
+	p.templateName = strings.TrimSpace(name)
+	p.templateLang = strings.TrimSpace(language)
+	if p.templateName != "" && p.templateLang == "" {
+		p.templateLang = "pt_BR"
+	}
 }
 
 func (p *Provider) SendAudio(ctx context.Context, recipient string, audio messaging.AudioMessage) error {
@@ -37,6 +53,16 @@ func (p *Provider) SendAudio(ctx context.Context, recipient string, audio messag
 	voice := IsVoiceMIME(audio.MimeType, fileName)
 	if err := p.client.SendAudioMessage(ctx, recipient, mediaID, voice); err != nil {
 		return fmt.Errorf("whatsapp cloud send: %w", err)
+	}
+	return nil
+}
+
+func (p *Provider) SendWindowNotice(ctx context.Context, recipient string) error {
+	if p.templateName == "" {
+		return ErrTemplateNotConfigured
+	}
+	if err := p.client.SendTemplate(ctx, recipient, p.templateName, p.templateLang); err != nil {
+		return fmt.Errorf("whatsapp cloud template: %w", err)
 	}
 	return nil
 }

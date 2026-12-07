@@ -16,6 +16,12 @@ type InboundAudio struct {
 	MimeType  string
 }
 
+type InboundActivity struct {
+	Recipient string
+	MessageID string
+	Type      string
+}
+
 type cloudWebhook struct {
 	Object string `json:"object"`
 	Entry  []struct {
@@ -72,6 +78,49 @@ func ParseInboundAudio(body []byte, expectedPhoneNumberID string) ([]InboundAudi
 		}
 	}
 	return out, nil
+}
+
+func ParseInboundActivity(body []byte, expectedPhoneNumberID string) ([]InboundActivity, error) {
+	var payload cloudWebhook
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, err
+	}
+	if payload.Object != "" && payload.Object != "whatsapp_business_account" {
+		return nil, nil
+	}
+
+	var out []InboundActivity
+	for _, entry := range payload.Entry {
+		for _, change := range entry.Changes {
+			if change.Field != "" && change.Field != "messages" {
+				continue
+			}
+			phoneNumberID := change.Value.Metadata.PhoneNumberID
+			if expectedPhoneNumberID != "" && phoneNumberID != "" && phoneNumberID != expectedPhoneNumberID {
+				continue
+			}
+			for _, msg := range change.Value.Messages {
+				if msg.From == "" || msg.ID == "" || !opensCustomerWindow(msg.Type) {
+					continue
+				}
+				out = append(out, InboundActivity{
+					Recipient: msg.From,
+					MessageID: msg.ID,
+					Type:      msg.Type,
+				})
+			}
+		}
+	}
+	return out, nil
+}
+
+func opensCustomerWindow(messageType string) bool {
+	switch messageType {
+	case "", "reaction", "system", "unsupported":
+		return false
+	default:
+		return true
+	}
 }
 
 func ValidSignature(appSecret string, body []byte, header string) bool {

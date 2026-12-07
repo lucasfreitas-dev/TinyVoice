@@ -2,6 +2,7 @@ package whatsappcloud
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -82,7 +83,37 @@ func TestSendAudioExplainsCustomerWindow(t *testing.T) {
 		MimeType: "audio/ogg",
 		FileName: "voice.opus",
 	})
-	if err == nil || !strings.Contains(err.Error(), "24-hour") {
+	if err == nil || !IsCustomerWindowClosed(err) {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestSendTemplateUsesNameAndLanguage(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v22.0/PHONE/messages" {
+			t.Fatalf("path %s", r.URL.Path)
+		}
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		_, _ = w.Write([]byte(`{"messages":[{"id":"wamid.tpl"}]}`))
+	}))
+	defer srv.Close()
+
+	p := NewProviderWithClient(NewClientWithBase("test-token", "PHONE", "v22.0", srv.URL))
+	p.SetTemplate("tinyvoice_new_message", "pt_BR")
+	if err := p.SendWindowNotice(context.Background(), "5511999999999"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, `"type":"template"`) || !strings.Contains(body, `"name":"tinyvoice_new_message"`) || !strings.Contains(body, `"code":"pt_BR"`) {
+		t.Fatalf("body=%s", body)
+	}
+}
+
+func TestSendWindowNoticeRequiresTemplateName(t *testing.T) {
+	p := NewProviderWithClient(NewClientWithBase("test-token", "PHONE", "v22.0", "http://example.invalid"))
+	err := p.SendWindowNotice(context.Background(), "5511999999999")
+	if !errors.Is(err, ErrTemplateNotConfigured) {
 		t.Fatalf("err=%v", err)
 	}
 }

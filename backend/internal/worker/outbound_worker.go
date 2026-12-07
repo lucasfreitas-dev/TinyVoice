@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,8 +12,13 @@ import (
 	"tinyvoice/backend/internal/audio"
 	"tinyvoice/backend/internal/message"
 	"tinyvoice/backend/internal/messaging"
+	"tinyvoice/backend/internal/messaging/whatsappcloud"
 	"tinyvoice/backend/internal/storage"
 )
+
+type windowNotifier interface {
+	SendWindowNotice(ctx context.Context, recipient string) error
+}
 
 type OutboundWorker struct {
 	messages    *message.Service
@@ -66,6 +72,13 @@ func (w *OutboundWorker) processOne(ctx context.Context) {
 	}
 
 	if err := w.send(ctx, msg); err != nil {
+		if held, holdErr := w.holdForCustomerWindow(ctx, msg, err); held {
+			if holdErr == nil {
+				w.logger.Info("message_awaiting_reply", slog.String("message_id", msg.ID))
+				return
+			}
+			err = holdErr
+		}
 		w.logger.Error("message_send_failed",
 			slog.String("message_id", msg.ID),
 			slog.String("error", err.Error()),
@@ -153,6 +166,41 @@ func (w *OutboundWorker) send(ctx context.Context, msg *message.Message) error {
 		DurationSec: durationSec,
 		FileName:    "voice.opus",
 	})
+}
+
+func (w *OutboundWorker) holdForCustomerWindow(ctx context.Context, msg *message.Message, sendErr error) (bool, error) {
+	if !whatsappcloud.IsCustomerWindowClosed(sendErr) || w.messages == nil {
+		return false, nil
+	}
+	conv, err := w.messages.GetConversation(ctx, msg.ConversationID)
+	if err != nil {
+		return true, err
+	}
+	provider, err := w.providerFor(conv.Channel)
+	if err != nil {
+		return false, nil
+	}
+	notifier, ok := provider.(windowNotifier)
+	if !ok {
+		return false, nil
+	}
+
+	waiting, err := w.messages.HasAwaitingReply(ctx, conv.ID)
+	if err != nil {
+		return true, err
+	}
+	if !waiting {
+		if err := notifier.SendWindowNotice(ctx, conv.Recipient); err != nil {
+			if errors.Is(err, whatsappcloud.ErrTemplateNotConfigured) {
+				return false, nil
+			}
+			return true, err
+		}
+	}
+	if err := w.messages.ParkAwaitingReply(ctx, conv.ID, "waiting for the parent to reply before the voice note can be delivered"); err != nil {
+		return true, err
+	}
+	return true, nil
 }
 
 func (w *OutboundWorker) providerFor(channel string) (messaging.MessagingProvider, error) {
