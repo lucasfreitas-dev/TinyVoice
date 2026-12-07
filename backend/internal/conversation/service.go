@@ -20,6 +20,9 @@ func (s *Service) Create(ctx context.Context, name, channel, recipient string) (
 		return nil, err
 	}
 	recipient = strings.TrimSpace(recipient)
+	if ch == ChannelWhatsAppCloud {
+		recipient = NormalizePhoneRecipient(recipient)
+	}
 	if recipient == "" {
 		return nil, fmt.Errorf("recipient is required")
 	}

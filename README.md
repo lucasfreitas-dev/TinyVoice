@@ -6,7 +6,8 @@ TinyVoice is a physical audio messaging box based on ESP32. A child holds a butt
 
 - **ESP32 firmware** — INMP441 microphone, MAX98357A amplifier, button, LED, optional volume pot
 - **Go API** — REST backend with PostgreSQL and MinIO
-- **Evolution API** — WhatsApp integration
+- **Evolution API** — WhatsApp integration (unofficial session)
+- **WhatsApp Cloud API** — optional official Meta WhatsApp integration
 - **Telegram Bot API** — optional Telegram integration
 - **Docker Compose** — home server stack with Caddy reverse proxy
 
@@ -52,6 +53,7 @@ export DATABASE_URL=postgres://tinyvoice:change-me-postgres@localhost:5432/tinyv
 # Build CLI locally or use docker exec:
 cd backend && go run ./cmd/tinyvoice device create --name "My Box"
 cd backend && go run ./cmd/tinyvoice conversation create --name "Family" --channel whatsapp --recipient "5511000000001"
+# or: --channel whatsapp_cloud --recipient "5511999999999"
 # or: --channel telegram --recipient "123456789"
 cd backend && go run ./cmd/tinyvoice device bind --device <device-id> --conversation <conversation-id>
 ```

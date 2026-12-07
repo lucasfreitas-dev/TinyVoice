@@ -13,31 +13,32 @@ const (
 	DirectionOutbound = "OUTBOUND"
 	DirectionInbound  = "INBOUND"
 
-	StatusPending    = "PENDING"
-	StatusProcessing = "PROCESSING"
-	StatusSent       = "SENT"
-	StatusAvailable  = "AVAILABLE"
-	StatusPlayed     = "PLAYED"
-	StatusFailed     = "FAILED"
+	StatusPending       = "PENDING"
+	StatusProcessing    = "PROCESSING"
+	StatusSent          = "SENT"
+	StatusAvailable     = "AVAILABLE"
+	StatusPlayed        = "PLAYED"
+	StatusFailed        = "FAILED"
+	StatusAwaitingReply = "AWAITING_REPLY"
 )
 
 type Message struct {
-	ID               string
-	ConversationID   string
-	DeviceID         string
-	Direction        string
-	Status           string
-	AudioStorageKey  *string
-	AudioDurationMs  *int
-	AudioSizeBytes   *int64
-	MimeType         *string
-	Attempts         int
-	LastError        *string
-	ExternalID       *string
-	CreatedAt        time.Time
-	SentAt           *time.Time
-	ReceivedAt       *time.Time
-	PlayedAt         *time.Time
+	ID              string
+	ConversationID  string
+	DeviceID        string
+	Direction       string
+	Status          string
+	AudioStorageKey *string
+	AudioDurationMs *int
+	AudioSizeBytes  *int64
+	MimeType        *string
+	Attempts        int
+	LastError       *string
+	ExternalID      *string
+	CreatedAt       time.Time
+	SentAt          *time.Time
+	ReceivedAt      *time.Time
+	PlayedAt        *time.Time
 }
 
 type Repository struct {
@@ -197,6 +198,52 @@ func (r *Repository) RequeuePending(ctx context.Context, id, errMsg string) erro
 	return err
 }
 
+func (r *Repository) HasAwaitingReply(ctx context.Context, conversationID string) (bool, error) {
+	const q = `
+		SELECT EXISTS(
+			SELECT 1 FROM messages
+			WHERE conversation_id = $1 AND direction = 'OUTBOUND' AND status = 'AWAITING_REPLY'
+		)
+	`
+	var exists bool
+	if err := r.pool.QueryRow(ctx, q, conversationID).Scan(&exists); err != nil {
+		return false, fmt.Errorf("has awaiting reply: %w", err)
+	}
+	return exists, nil
+}
+
+func (r *Repository) ParkAwaitingReply(ctx context.Context, conversationID, errMsg string) error {
+	const q = `
+		UPDATE messages
+		SET status = 'AWAITING_REPLY', last_error = $2
+		WHERE conversation_id = $1
+			AND direction = 'OUTBOUND'
+			AND status IN ('PENDING', 'PROCESSING')
+	`
+	if _, err := r.pool.Exec(ctx, q, conversationID, errMsg); err != nil {
+		return fmt.Errorf("park awaiting reply: %w", err)
+	}
+	return nil
+}
+
+func (r *Repository) ReleaseAwaitingReply(ctx context.Context, channel, recipient string) (int64, error) {
+	const q = `
+		UPDATE messages AS m
+		SET status = 'PENDING', last_error = NULL, attempts = 0
+		FROM conversations AS c
+		WHERE m.conversation_id = c.id
+			AND c.channel = $1
+			AND c.recipient = $2
+			AND m.direction = 'OUTBOUND'
+			AND m.status = 'AWAITING_REPLY'
+	`
+	tag, err := r.pool.Exec(ctx, q, channel, recipient)
+	if err != nil {
+		return 0, fmt.Errorf("release awaiting reply: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 func (r *Repository) ExistsByExternalID(ctx context.Context, externalID string) (bool, error) {
 	const q = `SELECT EXISTS(SELECT 1 FROM messages WHERE external_id = $1)`
 	var exists bool
@@ -220,4 +267,12 @@ func (r *Repository) RecordWebhookEvent(ctx context.Context, provider, externalI
 		return false, fmt.Errorf("record webhook event: %w", err)
 	}
 	return true, nil
+}
+
+func (r *Repository) DeleteWebhookEvent(ctx context.Context, externalID string) error {
+	_, err := r.pool.Exec(ctx, `DELETE FROM webhook_events WHERE external_id = $1`, externalID)
+	if err != nil {
+		return fmt.Errorf("delete webhook event: %w", err)
+	}
+	return nil
 }

@@ -90,6 +90,38 @@ func TestTelegramWebhookRejectsBadSecret(t *testing.T) {
 	}
 }
 
+func TestWhatsAppCloudVerifyChallenge(t *testing.T) {
+	h := &WebhookHandlers{whatsAppCloudVerifyToken: "verify-me"}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=999", nil)
+	rec := httptest.NewRecorder()
+	h.WhatsAppCloudVerify(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != "999" {
+		t.Fatalf("status=%d body=%q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWhatsAppCloudRejectsBadSignature(t *testing.T) {
+	h := &WebhookHandlers{whatsAppCloudAppSecret: "app-secret"}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/whatsapp", strings.NewReader(`{"object":"whatsapp_business_account"}`))
+	req.Header.Set("X-Hub-Signature-256", "sha256=deadbeef")
+	rec := httptest.NewRecorder()
+	h.WhatsAppCloud(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status=%d", rec.Code)
+	}
+}
+
+func TestWhatsAppCloudIgnoresStatusPayload(t *testing.T) {
+	body := `{"object":"whatsapp_business_account","entry":[{"changes":[{"field":"messages","value":{"statuses":[{"id":"wamid.1","status":"sent"}]}}]}]}`
+	h := &WebhookHandlers{}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/whatsapp", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.WhatsAppCloud(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestTelegramWebhookIgnoresNonAudio(t *testing.T) {
 	h := &WebhookHandlers{telegramWebhookSecret: "secret"}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/telegram", strings.NewReader(`{

@@ -18,6 +18,7 @@ import (
 	"tinyvoice/backend/internal/conversation"
 	"tinyvoice/backend/internal/device"
 	"tinyvoice/backend/internal/message"
+	"tinyvoice/backend/internal/messaging/whatsappcloud"
 	"tinyvoice/backend/internal/storage"
 )
 
@@ -29,15 +30,23 @@ type telegramMediaClient interface {
 	DownloadFile(ctx context.Context, fileID string) ([]byte, string, error)
 }
 
+type whatsAppCloudMediaClient interface {
+	DownloadMedia(ctx context.Context, mediaID string) ([]byte, string, error)
+}
+
 type WebhookHandlers struct {
-	messages              *message.Service
-	devices               *device.Repository
-	storage               storage.Provider
-	evolution             evolutionMediaClient
-	telegram              telegramMediaClient
-	evolutionSecret       string
-	telegramWebhookSecret string
-	logger                *slog.Logger
+	messages                   *message.Service
+	devices                    *device.Repository
+	storage                    storage.Provider
+	evolution                  evolutionMediaClient
+	telegram                   telegramMediaClient
+	whatsAppCloud              whatsAppCloudMediaClient
+	evolutionSecret            string
+	telegramWebhookSecret      string
+	whatsAppCloudAppSecret     string
+	whatsAppCloudVerifyToken   string
+	whatsAppCloudPhoneNumberID string
+	logger                     *slog.Logger
 }
 
 func NewWebhookHandlers(
@@ -48,17 +57,25 @@ func NewWebhookHandlers(
 	telegramClient telegramMediaClient,
 	evolutionSecret string,
 	telegramWebhookSecret string,
+	whatsAppCloudClient whatsAppCloudMediaClient,
+	whatsAppCloudAppSecret string,
+	whatsAppCloudVerifyToken string,
+	whatsAppCloudPhoneNumberID string,
 	logger *slog.Logger,
 ) *WebhookHandlers {
 	return &WebhookHandlers{
-		messages:              messages,
-		devices:               devices,
-		storage:               storage,
-		evolution:             evolutionClient,
-		telegram:              telegramClient,
-		evolutionSecret:       evolutionSecret,
-		telegramWebhookSecret: telegramWebhookSecret,
-		logger:                logger,
+		messages:                   messages,
+		devices:                    devices,
+		storage:                    storage,
+		evolution:                  evolutionClient,
+		telegram:                   telegramClient,
+		whatsAppCloud:              whatsAppCloudClient,
+		evolutionSecret:            evolutionSecret,
+		telegramWebhookSecret:      telegramWebhookSecret,
+		whatsAppCloudAppSecret:     whatsAppCloudAppSecret,
+		whatsAppCloudVerifyToken:   whatsAppCloudVerifyToken,
+		whatsAppCloudPhoneNumberID: whatsAppCloudPhoneNumberID,
+		logger:                     logger,
 	}
 }
 
@@ -307,6 +324,139 @@ func (h *WebhookHandlers) Telegram(w http.ResponseWriter, r *http.Request) {
 	)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}
+
+func (h *WebhookHandlers) WhatsAppCloudVerify(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	challenge, ok := whatsappcloud.HubChallenge(
+		q.Get("hub.mode"),
+		q.Get("hub.verify_token"),
+		q.Get("hub.challenge"),
+		h.whatsAppCloudVerifyToken,
+	)
+	if !ok {
+		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(challenge))
+}
+
+func (h *WebhookHandlers) WhatsAppCloud(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, `{"error":"read body"}`, http.StatusBadRequest)
+		return
+	}
+
+	if !whatsappcloud.ValidSignature(h.whatsAppCloudAppSecret, body, r.Header.Get("X-Hub-Signature-256")) {
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
+
+	activity, err := whatsappcloud.ParseInboundActivity(body, h.whatsAppCloudPhoneNumberID)
+	if err != nil {
+		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
+		return
+	}
+	h.releaseAwaitingCloudReplies(r, activity)
+
+	inbound, err := whatsappcloud.ParseInboundAudio(body, h.whatsAppCloudPhoneNumberID)
+	if err != nil {
+		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
+		return
+	}
+	if len(inbound) == 0 {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	for _, item := range inbound {
+		if err := h.ingestWhatsAppCloudAudio(r, item); err != nil {
+			h.writeIngestError(w, err)
+			return
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}
+
+func (h *WebhookHandlers) releaseAwaitingCloudReplies(r *http.Request, activity []whatsappcloud.InboundActivity) {
+	if h.messages == nil {
+		return
+	}
+	seen := map[string]struct{}{}
+	for _, item := range activity {
+		recipient := conversation.NormalizePhoneRecipient(item.Recipient)
+		if recipient == "" {
+			continue
+		}
+		if _, ok := seen[recipient]; ok {
+			continue
+		}
+		seen[recipient] = struct{}{}
+		n, err := h.messages.ReleaseAwaitingReply(r.Context(), conversation.ChannelWhatsAppCloud, recipient)
+		if err != nil {
+			if h.logger != nil {
+				h.logger.Error("whatsapp_cloud_release_failed", slog.String("recipient", recipient), slog.String("error", err.Error()))
+			}
+			continue
+		}
+		if n > 0 && h.logger != nil {
+			h.logger.Info("whatsapp_cloud_window_opened", slog.String("recipient", recipient), slog.Int64("messages", n))
+		}
+	}
+}
+
+func (h *WebhookHandlers) ingestWhatsAppCloudAudio(r *http.Request, item whatsappcloud.InboundAudio) error {
+	recipient := conversation.NormalizePhoneRecipient(item.Recipient)
+	newEvent, err := h.messages.RecordWebhookEvent(r.Context(), "whatsapp_cloud", item.MessageID)
+	if err != nil {
+		return fmt.Errorf("internal error: %w", err)
+	}
+	if !newEvent {
+		return nil
+	}
+
+	deviceID, convID, err := h.devices.FindByRecipient(r.Context(), conversation.ChannelWhatsAppCloud, recipient)
+	if err != nil {
+		h.logger.Error("webhook_no_device",
+			slog.String("channel", conversation.ChannelWhatsAppCloud),
+			slog.String("recipient", recipient),
+		)
+		return nil
+	}
+
+	if h.whatsAppCloud == nil {
+		_ = h.messages.DeleteWebhookEvent(r.Context(), item.MessageID)
+		return fmt.Errorf("whatsapp cloud not configured")
+	}
+
+	data, mime, err := h.whatsAppCloud.DownloadMedia(r.Context(), item.MediaID)
+	if err != nil {
+		_ = h.messages.DeleteWebhookEvent(r.Context(), item.MessageID)
+		h.logger.Error("whatsapp_cloud_error", slog.String("error", err.Error()))
+		return fmt.Errorf("download failed: %w", err)
+	}
+	if mime == "" {
+		mime = item.MimeType
+	}
+
+	if err := h.ingestInboundAudio(r.Context(), deviceID, convID, item.MessageID, bytes.NewReader(data), mime, 0); err != nil {
+		if !strings.Contains(err.Error(), "duplicate") {
+			_ = h.messages.DeleteWebhookEvent(r.Context(), item.MessageID)
+		}
+		return err
+	}
+
+	h.logger.Info("message_received",
+		slog.String("channel", conversation.ChannelWhatsAppCloud),
+		slog.String("device_id", deviceID),
+		slog.String("external_id", item.MessageID),
+	)
+	return nil
 }
 
 func telegramAudio(update telegramUpdate) (fileID, mime string, durationSec int) {

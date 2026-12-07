@@ -13,8 +13,10 @@ Caddy (TLS reverse proxy)
 TinyVoice API (Go)
     ├── PostgreSQL (devices, messages, queue)
     ├── MinIO (audio files)
-    └── Worker → Evolution API → WhatsApp
-             └── Telegram Bot API → Telegram
+    └── Worker
+         ├── Evolution API → WhatsApp
+         ├── WhatsApp Cloud API → WhatsApp (official)
+         └── Telegram Bot API → Telegram
 ```
 
 ## Components
@@ -39,12 +41,14 @@ REST API under `/api/v1`:
 | `GET /api/v1/device/messages/next` | device | Poll for messages |
 | `GET /api/v1/device/messages/{id}/audio` | device | Download audio |
 | `POST /api/v1/device/messages/{id}/played` | device | Mark played |
-| `POST /api/v1/webhooks/evolution` | apikey | Receive WhatsApp audio |
+| `POST /api/v1/webhooks/evolution` | apikey | Receive WhatsApp audio (Evolution) |
+| `GET /api/v1/webhooks/whatsapp` | `hub.verify_token` | Meta webhook verification |
+| `POST /api/v1/webhooks/whatsapp` | `X-Hub-Signature-256` | Receive WhatsApp Cloud API audio |
 | `POST /api/v1/webhooks/telegram` | `X-Telegram-Bot-Api-Secret-Token` | Receive Telegram voice/audio |
 
 ### Worker
 
-Polls PostgreSQL for `PENDING` outbound messages using `FOR UPDATE SKIP LOCKED`. Converts WAV to Opus via FFmpeg, then sends through the conversation's channel provider (Evolution for WhatsApp, Telegram Bot API for Telegram). Updates status to `SENT` or `FAILED` with exponential backoff retry.
+Polls PostgreSQL for `PENDING` outbound messages using `FOR UPDATE SKIP LOCKED`. Converts WAV to Opus via FFmpeg, then sends through the conversation's channel provider (Evolution for `whatsapp`, WhatsApp Cloud API for `whatsapp_cloud`, Telegram Bot API for `telegram`). Updates status to `SENT` or `FAILED` with exponential backoff retry.
 
 ### Storage
 
@@ -68,7 +72,7 @@ Files are streamed — never loaded fully into memory for HTTP responses.
 
 ### Inbound (parent → child)
 
-1. Channel webhook (Evolution `MESSAGES_UPSERT` or Telegram `message.voice` / `message.audio`)
+1. Channel webhook (Evolution `MESSAGES_UPSERT`, WhatsApp Cloud `messages` audio, or Telegram `message.voice` / `message.audio`)
 2. API downloads media, converts to WAV, stores in MinIO
 3. Message status → `AVAILABLE`
 4. ESP polls, LED green
@@ -78,7 +82,8 @@ Files are streamed — never loaded fully into memory for HTTP responses.
 ## Security
 
 - Device tokens stored as bcrypt hashes only
-- WhatsApp webhook protected by Evolution API key header
+- WhatsApp (Evolution) webhook protected by Evolution API key header
+- WhatsApp Cloud webhook verified with `hub.verify_token` and signed with `X-Hub-Signature-256`
 - Telegram webhook protected by `X-Telegram-Bot-Api-Secret-Token`
 - Admin CLI requires `ADMIN_TOKEN`
 - No secrets in structured logs

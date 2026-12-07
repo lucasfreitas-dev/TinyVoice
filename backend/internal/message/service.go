@@ -140,8 +140,24 @@ func (s *Service) RequeuePending(ctx context.Context, id, errMsg string) error {
 	return s.repo.RequeuePending(ctx, id, errMsg)
 }
 
+func (s *Service) HasAwaitingReply(ctx context.Context, conversationID string) (bool, error) {
+	return s.repo.HasAwaitingReply(ctx, conversationID)
+}
+
+func (s *Service) ParkAwaitingReply(ctx context.Context, conversationID, errMsg string) error {
+	return s.repo.ParkAwaitingReply(ctx, conversationID, errMsg)
+}
+
+func (s *Service) ReleaseAwaitingReply(ctx context.Context, channel, recipient string) (int64, error) {
+	return s.repo.ReleaseAwaitingReply(ctx, channel, recipient)
+}
+
 func (s *Service) RecordWebhookEvent(ctx context.Context, provider, externalID string) (bool, error) {
 	return s.repo.RecordWebhookEvent(ctx, provider, externalID)
+}
+
+func (s *Service) DeleteWebhookEvent(ctx context.Context, externalID string) error {
+	return s.repo.DeleteWebhookEvent(ctx, externalID)
 }
 
 func (s *Service) GetConversation(ctx context.Context, convID string) (*conversation.Conversation, error) {
